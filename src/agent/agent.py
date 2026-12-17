@@ -6,6 +6,14 @@
 import asyncio
 import math
 import random
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Message:
+    payload: object
+    key: str = "default"
+
 
 class AutonomousAgent:
     def __init__(self, name, outbox=None, sent_messages=None):
@@ -78,8 +86,11 @@ class AutonomousAgent:
         while self.running:
             message = await self.inbox.get()
             try:
-                if "default" in self.handlers:
-                    await self.handlers["default"](message)
+                if not isinstance(message, Message):
+                    message = Message(message)
+                handler = self.handlers.get(message.key)
+                if handler is not None:
+                    await handler(message.payload)
             except Exception as error:
                 print(f"Error processing message: {error}")
             finally:

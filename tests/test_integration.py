@@ -3,7 +3,7 @@ import io
 import unittest
 from contextlib import redirect_stdout
 
-from src.agent.agent import AutonomousAgent, message_handler, stop_all
+from src.agent.agent import AutonomousAgent, Message, message_handler, stop_all
 
 
 class AgentIntegrationTests(unittest.IsolatedAsyncioTestCase):
@@ -80,3 +80,17 @@ class AgentIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(ready.wait(), 1)
         await asyncio.wait_for(stop_all(left, right), 1)
         self.assertEqual(received, ["first", "last"])
+
+    async def test_route_by_key_and_support_plain_messages(self):
+        agent = AutonomousAgent("router")
+        default, events = asyncio.Queue(), asyncio.Queue()
+        agent.register_handler(default.put)
+        agent.register_handler(events.put, "event")
+        agent.start()
+        await agent.inbox.put("plain")
+        await agent.inbox.put(Message(42, "event"))
+        await agent.inbox.put(Message("ignored", "unknown"))
+        await asyncio.wait_for(agent.stop(), 1)
+        self.assertEqual(default.get_nowait(), "plain")
+        self.assertEqual(events.get_nowait(), 42)
+        self.assertTrue(default.empty() and events.empty())
