@@ -23,3 +23,21 @@ class AgentIntegrationTests(unittest.IsolatedAsyncioTestCase):
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+    async def test_bidirectional_delivery(self):
+        left, right = AutonomousAgent("left"), AutonomousAgent("right")
+        left.outbox, right.outbox = right.inbox, left.inbox
+        received = {left: asyncio.Queue(), right: asyncio.Queue()}
+        tasks = []
+        for agent, mailbox in received.items():
+            agent.register_handler(mailbox.put)
+            tasks.append(asyncio.create_task(agent.consume_messages()))
+        try:
+            await left.outbox.put("east")
+            await right.outbox.put("west")
+            self.assertEqual(await asyncio.wait_for(received[right].get(), 1), "east")
+            self.assertEqual(await asyncio.wait_for(received[left].get(), 1), "west")
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)

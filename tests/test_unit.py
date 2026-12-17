@@ -29,79 +29,31 @@ class TestAutonomousAgent(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.agent.register_handler(lambda x: x)
 
-    def test_register_behaviour(self):
-        async def test_behaviour(agent):
-            agent.behaviour_executed = True
+class LifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.agent = AutonomousAgent("test")
 
-        async def run_test():
-            self.agent.behaviour_executed = False
-            interval = 0.1
-            
-            # Register the test behaviour defined above
-            await self.agent.register_behaviour(interval, test_behaviour)
-            
-            # Briefly wait so behaviour can execute
-            await asyncio.sleep(0.2)
-            
-            # Check behaviour executed
-            self.assertTrue(self.agent.behaviour_executed)
-            
-            # Reset status, check if it executes again
-            self.agent.behaviour_executed = False
-            await asyncio.sleep(0.2)
-            self.assertTrue(self.agent.behaviour_executed)
-            
-            # Detener y cancelar todas las tareas
+    async def test_register_behaviour(self):
+        ticks = asyncio.Queue()
+
+        async def tick(agent):
+            await ticks.put(agent.name)
+
+        await self.agent.register_behaviour(0.001, tick)
+        try:
+            for _ in range(2):
+                self.assertEqual(await asyncio.wait_for(ticks.get(), 1), "test")
+        finally:
             await self.agent.stop()
-            for task in self.agent.tasks:
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
+        self.assertTrue(all(task.done() for task in self.agent.tasks))
 
-        asyncio.run(run_test())
+    async def test_stop(self):
+        task = asyncio.create_task(asyncio.sleep(10))
+        self.agent.tasks.append(task)
+        await self.agent.stop()
+        self.assertFalse(self.agent.running)
+        self.assertTrue(task.cancelled())
 
-    def test_consume_messages(self):
-        async def test_handler(message):
-            self.processed_message = message
-
-        self.agent.register_handler(test_handler)
-
-        async def run_test():
-            self.processed_message = None
-            consume_task = asyncio.create_task(self.agent.consume_messages())
-            
-            # Send message to inbox
-            await self.agent.inbox.put("flamenco witches")
-            
-            # Briefly wait for message to be processed
-            await asyncio.sleep(0.1)
-            
-            # Check message was processed
-            self.assertEqual(self.processed_message, "flamenco witches")
-            
-            # Stop and cancel consume_task
-            self.agent.running = False
-            consume_task.cancel()
-            try:
-                await consume_task
-            except asyncio.CancelledError:
-                pass
-
-        asyncio.run(run_test())
-
-    def test_stop(self):
-        async def test_stop():
-            task = asyncio.create_task(asyncio.sleep(0))
-            self.agent.tasks.append(task)
-
-            await self.agent.stop()
-
-            self.assertFalse(self.agent.running)
-            self.assertTrue(task.cancelled())
-
-        asyncio.run(test_stop())
 
 class TestRandomMessageGenerator(unittest.TestCase):
     def setUp(self):
