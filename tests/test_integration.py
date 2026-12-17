@@ -1,78 +1,100 @@
-# Author: diegomendez40 [Diego Méndez Romero - diegomendez40@gmail.com]
-# Date: 16.06.24
-# Description: Integration tests for AutonomousAgents.
-
-
-import unittest
 import asyncio
-from unittest.mock import patch
-from io import StringIO
-from src.agent.agent import (
-    AutonomousAgent,
-    random_message_generator,
-    message_handler
-)
+import io
+import unittest
+from contextlib import redirect_stdout
 
-class TestAutonomousAgentsIntegration(unittest.TestCase):
-    def setUp(self):
-        self.loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(self.loop)
-        self.agent1 = AutonomousAgent("Agent1", sent_messages=[])
-        self.agent2 = AutonomousAgent("Agent2", sent_messages=[])
-        self.agent1.outbox = self.agent2.inbox
-        self.agent2.outbox = self.agent1.inbox
+from src.agent.agent import AutonomousAgent, Message, message_handler, stop_all
 
-    def tearDown(self):
-        self.loop.run_until_complete(self.agent1.stop())
-        self.loop.run_until_complete(self.agent2.stop())
-        self.loop.run_until_complete(asyncio.sleep(0))
-        self.loop.close()
 
-    def test_agents_communication(self):
-        async def run_test():
-            self.agent1.register_handler(message_handler)
-            self.agent2.register_handler(message_handler)
+class AgentIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_greeting_filter(self):
+        agent = AutonomousAgent("listener")
+        agent.register_handler(message_handler)
+        task = asyncio.create_task(agent.consume_messages())
+        try:
+            with redirect_stdout(io.StringIO()) as output:
+                for message in ("hello sun", "flamenco spain", "hello flamenco"):
+                    await agent.inbox.put(message)
+                await asyncio.wait_for(agent.inbox.join(), 1)
+            self.assertEqual(output.getvalue().splitlines(), [
+                "Handler received message: hello sun",
+                "Handler received message: hello flamenco",
+            ])
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
-            behaviour_task1 = asyncio.create_task(self.agent1.register_behaviour(0.1, random_message_generator))
-            behaviour_task2 = asyncio.create_task(self.agent2.register_behaviour(0.1, random_message_generator))
+    async def test_bidirectional_delivery(self):
+        left, right = AutonomousAgent("left"), AutonomousAgent("right")
+        left.outbox, right.outbox = right.inbox, left.inbox
+        received = {left: asyncio.Queue(), right: asyncio.Queue()}
+        tasks = []
+        for agent, mailbox in received.items():
+            agent.register_handler(mailbox.put)
+            tasks.append(asyncio.create_task(agent.consume_messages()))
+        try:
+            await left.outbox.put("east")
+            await right.outbox.put("west")
+            self.assertEqual(await asyncio.wait_for(received[right].get(), 1), "east")
+            self.assertEqual(await asyncio.wait_for(received[left].get(), 1), "west")
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
-            consume_task1 = asyncio.create_task(self.agent1.consume_messages())
-            consume_task2 = asyncio.create_task(self.agent2.consume_messages())
+    async def test_failed_handler_releases_queue(self):
+        agent = AutonomousAgent("listener")
 
-            self.agent1.tasks.extend([behaviour_task1, consume_task1])
-            self.agent2.tasks.extend([behaviour_task2, consume_task2])
+        received = []
 
-             # Capturamos la salida estándar mientras damos tiempo para ejecutar
-            with patch('sys.stdout', new=StringIO()) as mock_stdout:
-                await asyncio.sleep(3)
-                await self.agent1.stop()
-                await self.agent2.stop()
+        async def fail_once(message):
+            if message == "broken":
+                raise ValueError(message)
+            received.append(message)
 
-                behaviour_task1.cancel()
-                behaviour_task2.cancel()
-                consume_task1.cancel()
-                consume_task2.cancel()
+        agent.register_handler(fail_once)
+        with self.assertLogs("src.agent.agent", level="ERROR") as errors:
+            agent.start()
+            await agent.inbox.put("broken")
+            await agent.inbox.put("next")
+            await asyncio.wait_for(agent.inbox.join(), 1)
+            await asyncio.wait_for(agent.stop(), 1)
+        self.assertIn("listener", errors.output[0])
+        self.assertEqual(received, ["next"])
 
-                await asyncio.gather(
-                    behaviour_task1, behaviour_task2, 
-                    consume_task1, consume_task2, 
-                    return_exceptions=True
-                )
-       
-            # Verificamos la salida estándar capturada
-            output = mock_stdout.getvalue()
-            print("Captured Output:\n", output)
-            print("Agent1 Processed Messages:\n", self.agent1.sent_messages)
-            print("Agent2 Processed Messages:\n", self.agent2.sent_messages)
-            self.assertTrue(all(len(sent_messages) >= 25 for sent_messages in [self.agent1.sent_messages, self.agent2.sent_messages]))
-            
-            # Verificamos que los mensajes con "hello" de cada agente estén en la salida capturada
-            for sent_messages in [self.agent1.sent_messages, self.agent2.sent_messages]:
-                hello_messages = [msg for msg in sent_messages if "flamenco" in msg]
-                for msg in hello_messages:
-                    self.assertIn(f"Handler received message: {msg}", output)
+    async def test_drain_including_last_producer_message(self):
+        left, right = AutonomousAgent("left"), AutonomousAgent("right")
+        received = []
+        ready = asyncio.Event()
 
-        self.loop.run_until_complete(run_test())
+        async def receive(message):
+            received.append(message)
 
-if __name__ == '__main__':
-    unittest.main()
+        async def produce(agent):
+            ready.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await agent.outbox.put("last")
+
+        left.outbox = right.inbox
+        right.register_handler(receive)
+        await left.outbox.put("first")
+        await left.register_behaviour(0.001, produce)
+        await asyncio.wait_for(ready.wait(), 1)
+        await asyncio.wait_for(stop_all(left, right), 1)
+        self.assertEqual(received, ["first", "last"])
+
+    async def test_route_by_key_and_support_plain_messages(self):
+        agent = AutonomousAgent("router")
+        default, events = asyncio.Queue(), asyncio.Queue()
+        agent.register_handler(default.put)
+        agent.register_handler(events.put, "event")
+        agent.start()
+        await agent.inbox.put("plain")
+        await agent.inbox.put(Message(42, "event"))
+        await agent.inbox.put(Message("ignored", "unknown"))
+        await asyncio.wait_for(agent.stop(), 1)
+        self.assertEqual(default.get_nowait(), "plain")
+        self.assertEqual(events.get_nowait(), 42)
+        self.assertTrue(default.empty() and events.empty())
