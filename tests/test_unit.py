@@ -62,6 +62,17 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.agent.running)
         self.assertTrue(self.agent._consumer.done())
 
+    async def test_reject_invalid_work(self):
+        for value in (0, -1, float("inf"), float("nan"), None):
+            with self.assertRaises(ValueError):
+                await self.agent.register_behaviour(value, random_message_generator)
+        with self.assertRaises(ValueError):
+            await self.agent.register_behaviour(1, print)
+        self.assertEqual(self.agent.tasks, [])
+        await self.agent.stop()
+        with self.assertRaises(RuntimeError):
+            await self.agent.register_behaviour(1, random_message_generator)
+
     async def test_stop(self):
         task = asyncio.create_task(asyncio.sleep(10))
         self.agent.tasks.append(task)

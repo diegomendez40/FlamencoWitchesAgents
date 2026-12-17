@@ -4,6 +4,7 @@
 #              behaviors, and process messages asynchronously.
 
 import asyncio
+import math
 import random
 
 class AutonomousAgent:
@@ -44,6 +45,13 @@ class AutonomousAgent:
         :param interval: Time interval between behavior executions
         :param behaviour: Coroutine function to be executed at each interval
         """
+        if not self.running or self._shutdown is not None:
+            raise RuntimeError("Cannot schedule work during shutdown")
+        if not isinstance(interval, (int, float)) or not math.isfinite(interval) or interval <= 0:
+            raise ValueError("Interval must be finite and positive")
+        if not asyncio.iscoroutinefunction(behaviour):
+            raise ValueError("Behaviour must be a coroutine function")
+
         async def run_behaviour():
             while self.running:
                 await asyncio.sleep(interval)
