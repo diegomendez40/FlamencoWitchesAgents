@@ -20,7 +20,7 @@ class Message:
 
 
 class AutonomousAgent:
-    def __init__(self, name, outbox=None, sent_messages=None):
+    def __init__(self, name, outbox=None, sent_messages=None, *, seed=None):
         """
         Initialize an AutonomousAgent.
         
@@ -29,6 +29,7 @@ class AutonomousAgent:
         :param sent_messages: List to store sent messages, primarily for testing
         """
         self.name = name
+        self.rng = random.Random(seed)
         self.inbox = asyncio.Queue()
         self.outbox = outbox
         self.handlers = {}
@@ -144,7 +145,7 @@ async def random_message_generator(agent):
     :param agent: Instance of AutonomousAgent
     """
     words = ["hello", "sun", "witches", "spain", "moon", "flamenco", "sky", "ocean", "universe", "human"]
-    message = f"{random.choice(words)} {random.choice(words)}"
+    message = f"{agent.rng.choice(words)} {agent.rng.choice(words)}"
     try:
         if agent.outbox is not None:
             await agent.outbox.put(message)

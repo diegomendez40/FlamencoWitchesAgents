@@ -3,6 +3,7 @@
 # Description: Unit tests for AutonomousAgents.
 
 import asyncio
+import random
 import unittest
 from unittest.mock import AsyncMock, patch
 from src.agent.agent import AutonomousAgent, random_message_generator
@@ -91,3 +92,13 @@ class GeneratorTests(unittest.IsolatedAsyncioTestCase):
                 await random_message_generator(agent)
             self.assertIn("sender", errors.output[0])
         self.assertEqual(len(agent.sent_messages), 1)
+
+    async def test_reproducible_local_streams(self):
+        state = random.getstate()
+        agents = [AutonomousAgent("agent", sent_messages=[], seed=i) for i in (2, 3, 2)]
+        for _ in range(5):
+            for agent in agents:
+                await random_message_generator(agent)
+        self.assertEqual(agents[0].sent_messages, agents[2].sent_messages)
+        self.assertNotEqual(agents[0].sent_messages, agents[1].sent_messages)
+        self.assertEqual(random.getstate(), state)
