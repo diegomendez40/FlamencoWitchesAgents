@@ -3,7 +3,7 @@ import io
 import unittest
 from contextlib import redirect_stdout
 
-from src.agent.agent import AutonomousAgent, message_handler
+from src.agent.agent import AutonomousAgent, message_handler, stop_all
 
 
 class AgentIntegrationTests(unittest.IsolatedAsyncioTestCase):
@@ -57,3 +57,26 @@ class AgentIntegrationTests(unittest.IsolatedAsyncioTestCase):
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+    async def test_drain_including_last_producer_message(self):
+        left, right = AutonomousAgent("left"), AutonomousAgent("right")
+        received = []
+        ready = asyncio.Event()
+
+        async def receive(message):
+            received.append(message)
+
+        async def produce(agent):
+            ready.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await agent.outbox.put("last")
+
+        left.outbox = right.inbox
+        right.register_handler(receive)
+        await left.outbox.put("first")
+        await left.register_behaviour(0.001, produce)
+        await asyncio.wait_for(ready.wait(), 1)
+        await asyncio.wait_for(stop_all(left, right), 1)
+        self.assertEqual(received, ["first", "last"])

@@ -3,7 +3,7 @@
 # Description: This script creates 2 agents that send each other randomly generated messages and filter them.
 
 import asyncio
-from agent.agent import AutonomousAgent, message_handler, random_message_generator
+from agent.agent import AutonomousAgent, message_handler, random_message_generator, stop_all
 
 async def main():
     # Create two agents
@@ -26,8 +26,7 @@ async def main():
     try:
         await asyncio.sleep(30)
     finally:
-        await agent1.stop()
-        await agent2.stop()
+        await stop_all(agent1, agent2)
 
 
 if __name__ == "__main__":

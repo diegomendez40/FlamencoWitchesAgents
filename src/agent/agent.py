@@ -76,18 +76,28 @@ class AutonomousAgent:
             finally:
                 self.inbox.task_done()
 
-    async def stop(self):
-        """
-        Stop the agent, canceling all tasks and ensuring all messages are processed.
-        """
+    async def _stop_producers(self):
         for task in self.tasks:
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
+
+    async def stop(self):
+        """Drain accepted messages, including those queued before start."""
+        await self._stop_producers()
+        if not self.inbox.empty():
+            self.start()
         await self.inbox.join()
         self.running = False
         if self._consumer is not None:
             self._consumer.cancel()
             await asyncio.gather(self._consumer, return_exceptions=True)
+
+
+async def stop_all(*agents):
+    """Quiesce all linked producers before closing any consumer."""
+    await asyncio.gather(*(agent._stop_producers() for agent in agents))
+    await asyncio.gather(*(agent.stop() for agent in agents))
+
 
 async def message_handler(message):
     """
