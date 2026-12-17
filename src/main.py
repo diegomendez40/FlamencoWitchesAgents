@@ -21,21 +21,14 @@ async def main():
     await agent1.register_behaviour(2, random_message_generator)
     await agent2.register_behaviour(2, random_message_generator)
 
-    # Start consuming messages
-    consume_task1 = asyncio.create_task(agent1.consume_messages())
-    consume_task2 = asyncio.create_task(agent2.consume_messages())
+    agent1.start()
+    agent2.start()
+    try:
+        await asyncio.sleep(30)
+    finally:
+        await agent1.stop()
+        await agent2.stop()
 
-    # Run for a certain period to demonstrate
-    await asyncio.sleep(30)
-    await agent1.stop()
-    await agent2.stop()
-
-    # Cancel consuming tasks
-    consume_task1.cancel()
-    consume_task2.cancel()
-
-    # Await the completion of all tasks
-    await asyncio.gather(consume_task1, consume_task2, return_exceptions=True)
 
 if __name__ == "__main__":
     asyncio.run(main())

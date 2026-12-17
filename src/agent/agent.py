@@ -21,6 +21,7 @@ class AutonomousAgent:
         self.handlers = {}
         self.running = True
         self.tasks = []
+        self._consumer = None
         self.sent_messages = sent_messages  # For testing purposes only, not used in production
 
     def register_handler(self, handler, handler_key="default"):
@@ -53,6 +54,14 @@ class AutonomousAgent:
         task = asyncio.create_task(run_behaviour())
         self.tasks.append(task)
 
+    def start(self):
+        """Start one consumer for the lifetime of this agent."""
+        if not self.running:
+            raise RuntimeError("Cannot restart a stopped agent")
+        if self._consumer is None:
+            self._consumer = asyncio.create_task(self.consume_messages())
+        return self._consumer
+
     async def consume_messages(self):
         """
         Consume and process messages from the inbox queue.
@@ -71,12 +80,14 @@ class AutonomousAgent:
         """
         Stop the agent, canceling all tasks and ensuring all messages are processed.
         """
-        self.running = False
         for task in self.tasks:
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
         await self.inbox.join()
-        # No need to join outbox since it is part of another agent
+        self.running = False
+        if self._consumer is not None:
+            self._consumer.cancel()
+            await asyncio.gather(self._consumer, return_exceptions=True)
 
 async def message_handler(message):
     """
