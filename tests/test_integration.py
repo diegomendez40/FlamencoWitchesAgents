@@ -41,3 +41,19 @@ class AgentIntegrationTests(unittest.IsolatedAsyncioTestCase):
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def test_failed_handler_releases_queue(self):
+        agent = AutonomousAgent("listener")
+
+        async def fail(message):
+            raise ValueError(message)
+
+        agent.register_handler(fail)
+        task = asyncio.create_task(agent.consume_messages())
+        try:
+            await agent.inbox.put("broken")
+            await asyncio.wait_for(agent.inbox.join(), 1)
+            await asyncio.wait_for(agent.stop(), 1)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)

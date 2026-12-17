@@ -58,15 +58,14 @@ class AutonomousAgent:
         Consume and process messages from the inbox queue.
         """
         while self.running:
+            message = await self.inbox.get()
             try:
-                message = await self.inbox.get()
                 if "default" in self.handlers:
                     await self.handlers["default"](message)
+            except Exception as error:
+                print(f"Error processing message: {error}")
+            finally:
                 self.inbox.task_done()
-            except asyncio.CancelledError:
-                break
-            except Exception as e:
-                print(f"Error processing message: {e}")
 
     async def stop(self):
         """
