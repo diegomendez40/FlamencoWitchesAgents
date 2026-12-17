@@ -55,6 +55,13 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             self.agent.start()
 
+    async def test_concurrent_stop(self):
+        self.agent.start()
+        await asyncio.wait_for(asyncio.gather(self.agent.stop(), self.agent.stop()), 1)
+        await asyncio.wait_for(self.agent.stop(), 1)
+        self.assertFalse(self.agent.running)
+        self.assertTrue(self.agent._consumer.done())
+
     async def test_stop(self):
         task = asyncio.create_task(asyncio.sleep(10))
         self.agent.tasks.append(task)

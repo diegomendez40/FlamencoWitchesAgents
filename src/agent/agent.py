@@ -22,6 +22,7 @@ class AutonomousAgent:
         self.running = True
         self.tasks = []
         self._consumer = None
+        self._shutdown = None
         self.sent_messages = sent_messages  # For testing purposes only, not used in production
 
     def register_handler(self, handler, handler_key="default"):
@@ -83,6 +84,11 @@ class AutonomousAgent:
 
     async def stop(self):
         """Drain accepted messages, including those queued before start."""
+        if self._shutdown is None:
+            self._shutdown = asyncio.create_task(self._close())
+        await asyncio.shield(self._shutdown)
+
+    async def _close(self):
         await self._stop_producers()
         if not self.inbox.empty():
             self.start()
