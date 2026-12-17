@@ -45,18 +45,22 @@ class AgentIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_handler_releases_queue(self):
         agent = AutonomousAgent("listener")
 
-        async def fail(message):
-            raise ValueError(message)
+        received = []
 
-        agent.register_handler(fail)
-        task = asyncio.create_task(agent.consume_messages())
-        try:
+        async def fail_once(message):
+            if message == "broken":
+                raise ValueError(message)
+            received.append(message)
+
+        agent.register_handler(fail_once)
+        with self.assertLogs("src.agent.agent", level="ERROR") as errors:
+            agent.start()
             await agent.inbox.put("broken")
+            await agent.inbox.put("next")
             await asyncio.wait_for(agent.inbox.join(), 1)
             await asyncio.wait_for(agent.stop(), 1)
-        finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        self.assertIn("listener", errors.output[0])
+        self.assertEqual(received, ["next"])
 
     async def test_drain_including_last_producer_message(self):
         left, right = AutonomousAgent("left"), AutonomousAgent("right")

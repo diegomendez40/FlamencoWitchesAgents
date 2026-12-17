@@ -4,7 +4,6 @@
 
 import asyncio
 import unittest
-import io
 from unittest.mock import AsyncMock, patch
 from src.agent.agent import AutonomousAgent, random_message_generator
 
@@ -81,40 +80,14 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(task.cancelled())
 
 
-class TestRandomMessageGenerator(unittest.TestCase):
-    def setUp(self):
-        # Crear un agente con un atributo sent_messages para pruebas
-        self.agent = AutonomousAgent("Test Agent", sent_messages=[])
-        self.receiver = AutonomousAgent("Receiver")
-        self.agent.outbox = self.receiver.inbox
-
-    def test_random_message_generator(self):
-        async def run_test():
-
-            # Ejecutar random_message_generator
-            await random_message_generator(self.agent)
-            
-            # Verificar que el mensaje fue colocado en la outbox
-            outbox_message = await self.agent.outbox.get()
-            self.assertIn(outbox_message, self.agent.sent_messages)
-            
-            # Verificar que el mensaje se encuentra en sent_messages
-            self.assertEqual(len(self.agent.sent_messages), 1)
-            
-            # Verificar el manejo de la excepción al poner mensajes en la outbox
-            with patch('asyncio.Queue.put', new_callable=AsyncMock) as mock_put, \
-                patch('sys.stdout', new_callable=io.StringIO) as mock_stdout:
-                mock_put.side_effect = Exception("Queue error")
-                
-                # Reiniciar sent_messages para la nueva prueba
-                self.agent.sent_messages = []
-                
-                await random_message_generator(self.agent)
-                
-                # Verificar que no se añadió ningún mensaje a sent_messages
-                self.assertEqual(len(self.agent.sent_messages), 0)
-
-        asyncio.run(run_test())
-
-if __name__ == '__main__':
-    unittest.main()
+class GeneratorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sent_messages_only_include_successful_deliveries(self):
+        agent = AutonomousAgent("sender", outbox=asyncio.Queue(), sent_messages=[])
+        await random_message_generator(agent)
+        self.assertEqual(agent.sent_messages, [agent.outbox.get_nowait()])
+        with patch.object(agent.outbox, "put", new_callable=AsyncMock) as send:
+            send.side_effect = RuntimeError("offline")
+            with self.assertLogs("src.agent.agent", level="ERROR") as errors:
+                await random_message_generator(agent)
+            self.assertIn("sender", errors.output[0])
+        self.assertEqual(len(agent.sent_messages), 1)

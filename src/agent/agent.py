@@ -4,9 +4,13 @@
 #              behaviors, and process messages asynchronously.
 
 import asyncio
+import logging
 import math
 import random
 from dataclasses import dataclass
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -65,8 +69,8 @@ class AutonomousAgent:
                 await asyncio.sleep(interval)
                 try:
                     await behaviour(self)
-                except Exception as e:
-                    print(f"Error in behaviour: {e}")
+                except Exception:
+                    logger.exception("%s: periodic behaviour failed", self.name)
         
         task = asyncio.create_task(run_behaviour())
         self.tasks.append(task)
@@ -91,8 +95,8 @@ class AutonomousAgent:
                 handler = self.handlers.get(message.key)
                 if handler is not None:
                     await handler(message.payload)
-            except Exception as error:
-                print(f"Error processing message: {error}")
+            except Exception:
+                logger.exception("%s: message handler failed", self.name)
             finally:
                 self.inbox.task_done()
 
@@ -147,5 +151,5 @@ async def random_message_generator(agent):
         # For testing purposes only
         if agent.sent_messages is not None:
             agent.sent_messages.append(message)
-    except Exception as e:
-        print(f"Error putting message in outbox: {e}")
+    except Exception:
+        logger.exception("%s: message delivery failed", agent.name)
